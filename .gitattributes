@@ -1,5 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+import math
 import random
 import sys
 
@@ -51,6 +52,8 @@ obstacles = []
 score = 0
 spawn_timer = 0.0
 ground_offset = 0.0
+
+menu_pulse_time = 0.0
 
 
 def draw_text(surface, text, font, color, x, y, center=True):
@@ -178,11 +181,25 @@ def draw_button(surface, rect, label, active=False):
 def main():
     global state, loading_time, selected_difficulty
     global bird_y, bird_velocity, obstacles, score, best_score
-    global spawn_timer, ground_offset
+    global spawn_timer, ground_offset, menu_pulse_time
 
     running = True
     while running:
         dt = min(clock.tick(60) / 1000.0, 0.04)
+        menu_pulse_time += dt
+
+        # Menu button animation and hover detection.
+        menu_button_base = pygame.Rect(8, 8, 68, 24)
+        pulse = 1.0 + 0.08 * math.sin(menu_pulse_time * 6.0)
+        menu_button = menu_button_base.inflate(
+            int(menu_button_base.width * (pulse - 1.0)),
+            int(menu_button_base.height * (pulse - 1.0)),
+        )
+
+        mouse_x, mouse_y = pygame.mouse.get_pos()[0] // SCALE, pygame.mouse.get_pos()[1] // SCALE
+        hover = menu_button.collidepoint(mouse_x, mouse_y)
+        if hover:
+            menu_button = menu_button_base.inflate(8, 6)
 
         for cloud in clouds:
             cloud["x"] -= cloud["speed"] * dt
@@ -214,12 +231,15 @@ def main():
                     start_game()
 
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if state == "menu":
-                    mouse_x, mouse_y = event.pos[0] // SCALE, event.pos[1] // SCALE
+                mouse_x_click, mouse_y_click = event.pos[0] // SCALE, event.pos[1] // SCALE
+
+                if menu_button.collidepoint(mouse_x_click, mouse_y_click):
+                    state = "menu"
+                elif state == "menu":
                     for name, rect in difficulty_buttons.items():
-                        if rect.collidepoint(mouse_x, mouse_y):
+                        if rect.collidepoint(mouse_x_click, mouse_y_click):
                             selected_difficulty = name
-                    if start_button.collidepoint(mouse_x, mouse_y):
+                    if start_button.collidepoint(mouse_x_click, mouse_y_click):
                         start_game()
                 elif state == "playing":
                     bird_velocity = -145
@@ -314,6 +334,8 @@ def main():
             pygame.draw.rect(canvas, DARK_BLUE, (WIDTH - 102, 8, 92, 30))
             draw_text(canvas, f"SCORE {score}", SMALL_FONT, YELLOW, WIDTH - 56, 17)
             draw_text(canvas, selected_difficulty, SMALL_FONT, WHITE, WIDTH - 56, 30)
+
+            draw_button(canvas, menu_button, "MENU", active=hover)
 
             if state == "gameover":
                 pygame.draw.rect(canvas, DARK_BLUE, (105, 91, 270, 117))
