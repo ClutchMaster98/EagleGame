@@ -1,2 +1,334 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+import random
+import sys
+
+import pygame
+
+
+pygame.init()
+
+# Draw at a small resolution and scale up for a retro pixel look.
+WIDTH, HEIGHT = 480, 300
+SCALE = 2
+screen = pygame.display.set_mode((WIDTH * SCALE, HEIGHT * SCALE))
+pygame.display.set_caption("Eagle Flight")
+canvas = pygame.Surface((WIDTH, HEIGHT))
+clock = pygame.time.Clock()
+
+SKY = (91, 174, 220)
+DARK_BLUE = (33, 52, 74)
+WHITE = (245, 244, 218)
+YELLOW = (247, 194, 76)
+GROUND_Y = 270
+
+FONT = pygame.font.SysFont("consolas", 14, bold=True)
+SMALL_FONT = pygame.font.SysFont("consolas", 10, bold=True)
+TITLE_FONT = pygame.font.SysFont("consolas", 27, bold=True)
+
+DIFFICULTIES = {
+    "EASY": {"speed": 92, "gap": 112, "interval": 2.0},
+    "MEDIUM": {"speed": 112, "gap": 98, "interval": 1.7},
+    "HARD": {"speed": 132, "gap": 86, "interval": 1.5},
+}
+
+clouds = [
+    {"x": 30, "y": 52, "speed": 10},
+    {"x": 175, "y": 82, "speed": 15},
+    {"x": 345, "y": 43, "speed": 12},
+    {"x": 440, "y": 105, "speed": 8},
+]
+
+state = "loading"
+loading_time = 0.0
+selected_difficulty = "EASY"
+best_score = 0
+
+bird_x = 105
+bird_y = 140.0
+bird_velocity = 0.0
+obstacles = []
+score = 0
+spawn_timer = 0.0
+ground_offset = 0.0
+
+
+def draw_text(surface, text, font, color, x, y, center=True):
+    image = font.render(text, False, color)
+    rect = image.get_rect()
+    if center:
+        rect.center = (x, y)
+    else:
+        rect.topleft = (x, y)
+    surface.blit(image, rect)
+
+
+def draw_cloud(surface, x, y):
+    color = (241, 247, 244)
+    pygame.draw.rect(surface, color, (int(x), y + 5, 36, 10))
+    pygame.draw.rect(surface, color, (int(x) + 6, y, 12, 12))
+    pygame.draw.rect(surface, color, (int(x) + 19, y - 4, 13, 16))
+    pygame.draw.rect(surface, (217, 233, 235), (int(x) + 4, y + 13, 29, 2))
+
+
+def draw_background(surface):
+    surface.fill(SKY)
+    for cloud in clouds:
+        draw_cloud(surface, cloud["x"], cloud["y"])
+
+    pygame.draw.rect(surface, (108, 178, 111), (0, GROUND_Y - 5, WIDTH, 7))
+    pygame.draw.rect(surface, (128, 91, 57), (0, GROUND_Y + 2, WIDTH, HEIGHT - GROUND_Y))
+    pygame.draw.rect(surface, (89, 64, 46), (0, GROUND_Y + 2, WIDTH, 4))
+
+    for x in range(-20, WIDTH + 20, 20):
+        tile_x = int(x - ground_offset % 20)
+        pygame.draw.rect(surface, (157, 116, 72), (tile_x, GROUND_Y + 12, 10, 3))
+        pygame.draw.rect(surface, (157, 116, 72), (tile_x + 10, GROUND_Y + 24, 10, 3))
+
+
+def draw_eagle(surface, x, y, wing_up=True):
+    x, y = int(x), int(y)
+    body = (91, 66, 48)
+    wing = (117, 82, 53)
+    cream = (245, 235, 202)
+    beak = (245, 177, 47)
+
+    pygame.draw.rect(surface, body, (x - 10, y - 4, 21, 10))
+    pygame.draw.rect(surface, cream, (x + 4, y - 10, 10, 10))
+    pygame.draw.rect(surface, cream, (x + 8, y - 13, 6, 5))
+
+    if wing_up:
+        pygame.draw.polygon(
+            surface, wing,
+            [(x - 6, y - 2), (x - 2, y - 13), (x + 4, y - 7), (x + 8, y - 2)],
+        )
+    else:
+        pygame.draw.polygon(
+            surface, wing,
+            [(x - 6, y), (x - 2, y + 7), (x + 5, y + 6), (x + 8, y)],
+        )
+
+    pygame.draw.polygon(
+        surface, body,
+        [(x - 9, y), (x - 18, y - 6), (x - 15, y + 2), (x - 19, y + 7), (x - 6, y + 4)],
+    )
+    pygame.draw.polygon(
+        surface, beak,
+        [(x + 12, y - 8), (x + 20, y - 6), (x + 13, y - 3)],
+    )
+    pygame.draw.rect(surface, DARK_BLUE, (x + 10, y - 8, 2, 2))
+
+
+def draw_obstacle(surface, obstacle):
+    x = int(obstacle["x"])
+    gap_y = int(obstacle["gap_y"])
+    gap = obstacle["gap"]
+
+    top_height = gap_y - gap // 2
+    bottom_y = gap_y + gap // 2
+    bottom_height = GROUND_Y - bottom_y
+    color = (69, 135, 75)
+    edge = (39, 91, 55)
+    highlight = (107, 172, 89)
+
+    if top_height > 0:
+        pygame.draw.rect(surface, color, (x, 0, 38, top_height))
+        pygame.draw.rect(surface, edge, (x, 0, 5, top_height))
+        pygame.draw.rect(surface, highlight, (x + 9, 0, 4, top_height))
+        pygame.draw.rect(surface, edge, (x - 3, top_height - 10, 44, 10))
+        pygame.draw.rect(surface, highlight, (x - 3, top_height - 10, 44, 3))
+
+    if bottom_height > 0:
+        pygame.draw.rect(surface, color, (x, bottom_y, 38, bottom_height))
+        pygame.draw.rect(surface, edge, (x, bottom_y, 5, bottom_height))
+        pygame.draw.rect(surface, highlight, (x + 9, bottom_y, 4, bottom_height))
+        pygame.draw.rect(surface, edge, (x - 3, bottom_y, 44, 10))
+        pygame.draw.rect(surface, highlight, (x - 3, bottom_y, 44, 3))
+
+
+def start_game():
+    global state, bird_y, bird_velocity, obstacles, score, spawn_timer, ground_offset
+    state = "playing"
+    bird_y = 140.0
+    bird_velocity = 0.0
+    obstacles = []
+    score = 0
+    spawn_timer = 0.7
+    ground_offset = 0.0
+
+
+def current_settings():
+    settings = DIFFICULTIES[selected_difficulty]
+    stage = score // 5
+    return {
+        "speed": settings["speed"] + min(stage * 8, 64),
+        "gap": max(58, settings["gap"] - stage * 7),
+        "interval": max(0.85, settings["interval"] - stage * 0.07),
+    }
+
+
+def draw_button(surface, rect, label, active=False):
+    fill = (195, 145, 76) if active else (99, 76, 61)
+    pygame.draw.rect(surface, DARK_BLUE, rect.inflate(4, 4))
+    pygame.draw.rect(surface, fill, rect)
+    pygame.draw.rect(surface, (239, 207, 137), rect, 2)
+    draw_text(surface, label, SMALL_FONT, WHITE, rect.centerx, rect.centery)
+
+
+def main():
+    global state, loading_time, selected_difficulty
+    global bird_y, bird_velocity, obstacles, score, best_score
+    global spawn_timer, ground_offset
+
+    running = True
+    while running:
+        dt = min(clock.tick(60) / 1000.0, 0.04)
+
+        for cloud in clouds:
+            cloud["x"] -= cloud["speed"] * dt
+            if cloud["x"] < -45:
+                cloud["x"] = WIDTH + random.randint(10, 80)
+                cloud["y"] = random.randint(30, 110)
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    state = "menu"
+                elif state == "menu":
+                    if event.key == pygame.K_1:
+                        selected_difficulty = "EASY"
+                    elif event.key == pygame.K_2:
+                        selected_difficulty = "MEDIUM"
+                    elif event.key == pygame.K_3:
+                        selected_difficulty = "HARD"
+                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        start_game()
+                elif state == "playing" and event.key == pygame.K_SPACE:
+                    bird_velocity = -145
+                elif state == "gameover" and event.key in (
+                    pygame.K_RETURN, pygame.K_SPACE
+                ):
+                    start_game()
+
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if state == "menu":
+                    mouse_x, mouse_y = event.pos[0] // SCALE, event.pos[1] // SCALE
+                    for name, rect in difficulty_buttons.items():
+                        if rect.collidepoint(mouse_x, mouse_y):
+                            selected_difficulty = name
+                    if start_button.collidepoint(mouse_x, mouse_y):
+                        start_game()
+                elif state == "playing":
+                    bird_velocity = -145
+                elif state == "gameover":
+                    start_game()
+
+        if state == "loading":
+            loading_time += dt
+            if loading_time >= 1.6:
+                state = "menu"
+
+        elif state == "playing":
+            settings = current_settings()
+            bird_velocity += 360 * dt
+            bird_y += bird_velocity * dt
+            spawn_timer -= dt
+            ground_offset += settings["speed"] * dt
+
+            if spawn_timer <= 0:
+                margin = 28 + settings["gap"] // 2
+                obstacles.append({
+                    "x": WIDTH + 5,
+                    "gap_y": random.randint(margin, GROUND_Y - margin),
+                    "gap": settings["gap"],
+                    "scored": False,
+                })
+                spawn_timer = settings["interval"]
+
+            for obstacle in obstacles:
+                obstacle["x"] -= settings["speed"] * dt
+
+                if not obstacle["scored"] and obstacle["x"] + 38 < bird_x:
+                    obstacle["scored"] = True
+                    score += 1
+                    best_score = max(best_score, score)
+
+            obstacles = [item for item in obstacles if item["x"] > -50]
+
+            bird_rect = pygame.Rect(int(bird_x - 10), int(bird_y - 8), 20, 16)
+            crashed = bird_y < 4 or bird_y + 8 >= GROUND_Y
+
+            for obstacle in obstacles:
+                top_end = obstacle["gap_y"] - obstacle["gap"] // 2
+                bottom_start = obstacle["gap_y"] + obstacle["gap"] // 2
+                upper = pygame.Rect(int(obstacle["x"] - 3), 0, 44, top_end)
+                lower = pygame.Rect(
+                    int(obstacle["x"] - 3), bottom_start, 44, GROUND_Y - bottom_start
+                )
+                if bird_rect.colliderect(upper) or bird_rect.colliderect(lower):
+                    crashed = True
+                    break
+
+            if crashed:
+                state = "gameover"
+
+        draw_background(canvas)
+
+        if state == "loading":
+            draw_text(canvas, "EAGLE FLIGHT", TITLE_FONT, WHITE, WIDTH // 2, 100)
+            draw_text(canvas, "PREPARING YOUR ADVENTURE...", SMALL_FONT, WHITE, WIDTH // 2, 145)
+            pygame.draw.rect(canvas, DARK_BLUE, (122, 168, 236, 18))
+            pygame.draw.rect(canvas, (213, 194, 151), (126, 172, 228, 10))
+            progress = min(1.0, loading_time / 1.6)
+            pygame.draw.rect(canvas, (105, 177, 87), (126, 172, int(228 * progress), 10))
+            draw_text(canvas, "LOADING", SMALL_FONT, WHITE, WIDTH // 2, 202)
+
+        elif state == "menu":
+            draw_text(canvas, "EAGLE FLIGHT", TITLE_FONT, WHITE, WIDTH // 2, 77)
+            draw_text(canvas, "A RETRO SKY ADVENTURE", SMALL_FONT, DARK_BLUE, WIDTH // 2, 101)
+            draw_eagle(canvas, WIDTH // 2, 137, wing_up=True)
+            draw_text(canvas, "CHOOSE DIFFICULTY", SMALL_FONT, WHITE, WIDTH // 2, 169)
+
+            difficulty_buttons = {
+                "EASY": pygame.Rect(89, 183, 88, 28),
+                "MEDIUM": pygame.Rect(196, 183, 88, 28),
+                "HARD": pygame.Rect(303, 183, 88, 28),
+            }
+            for name, rect in difficulty_buttons.items():
+                draw_button(canvas, rect, name, name == selected_difficulty)
+
+            start_button = pygame.Rect(174, 222, 132, 27)
+            draw_button(canvas, start_button, "START GAME", active=True)
+            draw_text(canvas, "1 / 2 / 3 SELECT  -  ENTER START", SMALL_FONT, WHITE, WIDTH // 2, 260)
+
+        else:
+            for obstacle in obstacles:
+                draw_obstacle(canvas, obstacle)
+
+            wing_up = int(pygame.time.get_ticks() / 130) % 2 == 0
+            draw_eagle(canvas, bird_x, bird_y, wing_up)
+
+            pygame.draw.rect(canvas, DARK_BLUE, (WIDTH - 102, 8, 92, 30))
+            draw_text(canvas, f"SCORE {score}", SMALL_FONT, YELLOW, WIDTH - 56, 17)
+            draw_text(canvas, selected_difficulty, SMALL_FONT, WHITE, WIDTH - 56, 30)
+
+            if state == "gameover":
+                pygame.draw.rect(canvas, DARK_BLUE, (105, 91, 270, 117))
+                pygame.draw.rect(canvas, (215, 193, 147), (105, 91, 270, 117), 2)
+                draw_text(canvas, "FLIGHT OVER", TITLE_FONT, YELLOW, WIDTH // 2, 119)
+                draw_text(canvas, f"SCORE: {score}   BEST: {best_score}", FONT, WHITE, WIDTH // 2, 151)
+                draw_text(canvas, "PRESS ENTER OR SPACE TO RETRY", SMALL_FONT, WHITE, WIDTH // 2, 180)
+
+        scaled = pygame.transform.scale(canvas, (WIDTH * SCALE, HEIGHT * SCALE))
+        screen.blit(scaled, (0, 0))
+        pygame.display.flip()
+
+    pygame.quit()
+    sys.exit()
+
+
+if __name__ == "__main__":
+    main()
